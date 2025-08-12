@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Panda Snake — Eat Bamboo!</title>
+  <style>
+    :root{--bg:#f6fbff;--card:#ffffff;--accent:#7dd3fc;--muted:#64748b}
+    html,body{height:100%;margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,'Helvetica Neue',Arial}
+    body{display:flex;align-items:center;justify-content:center;background:linear-gradient(180deg,#e6f7ff, #f6fbff);padding:20px}
+    .wrap{width:900px;max-width:100%;display:grid;grid-template-columns:360px 1fr;gap:18px;align-items:start}
+    .card{background:var(--card);border-radius:14px;box-shadow:0 6px 22px rgba(15,23,42,0.08);padding:18px}
+    .left{display:flex;flex-direction:column;gap:12px}
+    h1{font-size:18px;margin:0}
+    .controls{font-size:13px;color:var(--muted)}
+    canvas{display:block;background:linear-gradient(#f9fff9,#f0fff6);border-radius:10px;width:100%;height:auto;box-shadow:inset 0 1px 0 rgba(255,255,255,0.7)}
+    .scoreline{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+    .big{font-weight:700;font-size:20px}
+    .muted{color:var(--muted);font-size:13px}
+    .footer{font-size:13px;color:var(--muted);text-align:center;margin-top:8px}
+    .center{display:flex;align-items:center;justify-content:center}
+    button{background:var(--accent);border:none;padding:8px 12px;border-radius:8px;color:#034;cursor:pointer;font-weight:600}
+    .small{font-size:12px;padding:6px 8px}
+    @media(max-width:800px){.wrap{grid-template-columns:1fr;}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card left">
+      <h1>🐼 Panda Snake — Eat the Bamboo!</h1>
+      <div class="muted">Controls: Arrow keys or WASD. Press <strong>Space</strong> to Start / Pause. Use Restart to play again.</div>
+      <div class="scoreline">
+        <div class="big">Score: <span id="score">0</span></div>
+        <div><button id="restart" class="small">Restart</button></div>
+      </div>
+      <div class="muted">Tips: Eating bamboo grows your panda train. Hitting a wall ends the run with a sad tune. Try to last as long as you can!</div>
+      <div style="height:18px"></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <div class="card" style="padding:10px;flex:1;min-width:140px">
+          <div class="muted">Speed</div>
+          <input id="speedRange" type="range" min="4" max="12" value="7" style="width:100%">
+          <div class="muted" style="text-align:right">Adjust game speed</div>
+        </div>
+        <div class="card" style="padding:10px;min-width:140px;display:flex;flex-direction:column;justify-content:center;align-items:center">
+          <div class="muted">Mode</div>
+          <select id="mode" style="margin-top:8px;padding:6px;border-radius:6px">
+            <option value="wrap">Wrap walls (bounce through)</option>
+            <option value="solid">Solid walls (game over)</option>
+          </select>
+        </div>
+      </div>
+      <div class="footer">Made with ❤️ — cute pandas & bamboo. Mobile: tap to change direction (swipe)</div>
+    </div>
+
+    <div class="card" style="padding:12px">
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:8px">
+        <div style="flex:1">
+          <canvas id="game" width="540" height="540"></canvas>
+        </div>
+        <div style="width:160px;display:flex;flex-direction:column;gap:8px">
+          <div class="muted">High Score</div>
+          <div id="high" class="big">0</div>
+          <div class="muted">Length</div>
+          <div id="len" class="big">1</div>
+          <div style="height:8px"></div>
+          <div class="center"><button id="start">Start</button></div>
+        </div>
+      </div>
+      <div class="muted">Game notes: Panda is drawn using emoji for a cute look. Bamboo is also an emoji. Sounds are synthesized locally — no external files.</div>
+    </div>
+  </div>
+
+<script>
+// Panda Snake Game — single-file HTML + Canvas
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const scoreEl = document.getElementById('score');
+  const highEl = document.getElementById('high');
+  const lenEl = document.getElementById('len');
+  const startBtn = document.getElementById('start');
+  const restartBtn = document.getElementById('restart');
+  const speedRange = document.getElementById('speedRange');
+  const modeSelect = document.getElementById('mode');
+
+  const gridSize = 18; // size of each cell in pixels
+  const cols = Math.floor(canvas.width / gridSize);
+  const rows = Math.floor(canvas.height / gridSize);
+
+  let snake = [{x: Math.floor(cols/2), y: Math.floor(rows/2)}];
+  let dir = {x:1,y:0};
+  let nextDir = {x:1,y:0};
+  let food = null;
+  let running = false;
+  let intervalId = null;
+  let score = 0;
+  let high = Number(localStorage.getItem('pandaHigh')||0);
+  let speed = Number(speedRange.value);
+  let mode = modeSelect.value; // 'wrap' or 'solid'
+
+  highEl.textContent = high;
+
+  function placeFood(){
+    let tries=0;
+    while(true){
+      const f = {x: Math.floor(Math.random()*cols), y: Math.floor(Math.random()*rows)};
+      if (!snake.some(s => s.x===f.x && s.y===f.y)) { food = f; break; }
+      if (++tries>500) { food = null; break; }
+    }
+  }
+
+  function reset(){
+    snake = [{x: Math.floor(cols/2), y: Math.floor(rows/2)}];
+    dir = {x:1,y:0}; nextDir = {x:1,y:0};
+    score = 0; scoreEl.textContent = score; lenEl.textContent = snake.length;
+    placeFood();
+    running = false;
+    clearInterval(intervalId);
+    draw();
+  }
+
+  function start(){
+    if(running) return;
+    running = true;
+    clearInterval(intervalId);
+    speed = Number(speedRange.value);
+    mode = modeSelect.value;
+    intervalId = setInterval(tick, Math.max(40, 160 - speed*10));
+  }
+
+  function endGame(){
+    running = false;
+    clearInterval(intervalId);
+    playSadSong();
+    if(score > high){ high = score; localStorage.setItem('pandaHigh', high); highEl.textContent = high; }
+    // flash canvas
+    flashRed();
+  }
+
+  function flashRed(){
+    const prev = ctx.getImageData(0,0,canvas.width,canvas.height);
+    ctx.fillStyle = 'rgba(255,100,100,0.18)';
+    ctx.fillRect(0,0,canvas.width,canvas.height);
+    setTimeout(()=>{ ctx.putImageData(prev,0,0); }, 220);
+  }
+
+  function tick(){
+    // apply next direction (prevents reversing on same frame)
+    if (Math.abs(nextDir.x) !== Math.abs(dir.x) || Math.abs(nextDir.y) !== Math.abs(dir.y)) dir = nextDir;
+    const head = {x: snake[0].x + dir.x, y: snake[0].y + dir.y};
+
+    // wall behavior
+    if (mode === 'wrap'){
+      if(head.x < 0) head.x = cols-1;
+      if(head.x >= cols) head.x = 0;
+      if(head.y < 0) head.y = rows-1;
+      if(head.y >= rows) head.y = 0;
+    } else {
+      if(head.x < 0 || head.x >= cols || head.y < 0 || head.y >= rows){ endGame(); return; }
+    }
+
+    // self collision
+    if(snake.some(s=>s.x===head.x && s.y===head.y)) { endGame(); return; }
+
+    snake.unshift(head);
+
+    // food check
+    if(food && head.x===food.x && head.y===food.y){
+      score += 1; scoreEl.textContent = score; lenEl.textContent = snake.length;
+      playBoop();
+      placeFood();
+    } else {
+      snake.pop();
+    }
+
+    // update length element
+    lenEl.textContent = snake.length;
+    draw();
+  }
+
+  // Drawing
+  function draw(){
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    // draw grid subtle
+    ctx.save();
+    ctx.globalAlpha = 0.06;
+    ctx.fillStyle = '#ccefe0';
+    for(let x=0;x<cols;x++){ for(let y=0;y<rows;y++){ if((x+y)%2===0) ctx.fillRect(x*gridSize, y*gridSize, gridSize, gridSize); }}
+    ctx.restore();
+
+    // draw food (bamboo emoji)
+    if(food){
+      drawEmoji('🎍', food.x, food.y, 0.95);
+    }
+
+    // draw snake (pandas) — head larger with wink effect
+    snake.forEach((seg,i)=>{
+      const scale = i===0?1.15:1.0;
+      const emoji = i===0? '🐼' : '🐼';
+      drawEmoji(emoji, seg.x, seg.y, scale);
+      // add tiny bamboo leaf for tail occasionally
+      if(i===snake.length-1 && Math.random()<0.03){ drawLeaf(seg.x, seg.y); }
+    });
+
+    // game overlay if not running
+    if(!running){
+      ctx.fillStyle = 'rgba(4,12,20,0.06)';
+      ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.fillStyle = '#022';
+      ctx.font = '22px system-ui, serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('Press Space to Start — Panda is hungry!', canvas.width/2, canvas.height/2);
+    }
+  }
+
+  function drawEmoji(ch, gx, gy, scale=1){
+    const size = gridSize * 0.95 * scale;
+    ctx.save();
+    ctx.font = size + 'px serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const x = gx*gridSize + gridSize/2;
+    const y = gy*gridSize + gridSize/2;
+    ctx.fillText(ch, x, y+1);
+    ctx.restore();
+  }
+
+  function drawLeaf(gx, gy){
+    const x = gx*gridSize + gridSize*0.7;
+    const y = gy*gridSize + gridSize*0.2;
+    ctx.save(); ctx.translate(x,y); ctx.rotate(Math.PI/6);
+    ctx.fillStyle = '#66bb6a'; ctx.beginPath(); ctx.ellipse(0,0,gridSize*0.18,gridSize*0.08,0,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+
+  // Input handling
+  window.addEventListener('keydown', e=>{
+    if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','w','a','s','d','W','A','S','D'].includes(e.key)){
+      e.preventDefault();
+    }
+    switch(e.key){
+      case 'ArrowUp': case 'w': case 'W': nextDir = {x:0,y:-1}; break;
+      case 'ArrowDown': case 's': case 'S': nextDir = {x:0,y:1}; break;
+      case 'ArrowLeft': case 'a': case 'A': nextDir = {x:-1,y:0}; break;
+      case 'ArrowRight': case 'd': case 'D': nextDir = {x:1,y:0}; break;
+      case ' ': // space
+        if(running){ running=false; clearInterval(intervalId); draw(); }
+        else start();
+        break;
+    }
+  });
+
+  // Mobile: simple swipe detection
+  let touchStart = null;
+  canvas.addEventListener('touchstart', e=>{ const t = e.touches[0]; touchStart = {x:t.clientX, y:t.clientY}; });
+  canvas.addEventListener('touchend', e=>{
+    if(!touchStart) return; const t = e.changedTouches[0]; const dx = t.clientX - touchStart.x; const dy = t.clientY - touchStart.y; if(Math.abs(dx) < 10 && Math.abs(dy) < 10){ // tap -> pause/start
+      if(running){ running=false; clearInterval(intervalId); draw(); } else start();
+    } else {
+      if(Math.abs(dx) > Math.abs(dy)) nextDir = dx>0?{x:1,y:0}:{x:-1,y:0}; else nextDir = dy>0?{x:0,y:1}:{x:0,y:-1};
+    }
+    touchStart = null;
+  });
+
+  // UI buttons
+  startBtn.addEventListener('click', ()=>{ if(running){ running=false; clearInterval(intervalId); draw(); startBtn.textContent = 'Start'; } else { start(); startBtn.textContent='Pause'; } });
+  restartBtn.addEventListener('click', ()=>{ reset(); startBtn.textContent='Start'; });
+  speedRange.addEventListener('input', ()=>{
+    speed = Number(speedRange.value);
+    if(running){ clearInterval(intervalId); intervalId = setInterval(tick, Math.max(40, 160 - speed*10)); }
+  });
+  modeSelect.addEventListener('change', ()=>{ mode = modeSelect.value; });
+
+  // Sounds — synthesize using WebAudio
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  let audioCtx = null;
+  function ensureAudio(){ if(!audioCtx) audioCtx = new AudioCtx(); }
+
+  function playBoop(){
+    try{ ensureAudio();
+      const now = audioCtx.currentTime;
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(640, now);
+      o.frequency.exponentialRampToValueAtTime(1200, now+0.06);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.exponentialRampToValueAtTime(0.12, now+0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, now+0.18);
+      o.connect(g); g.connect(audioCtx.destination);
+      o.start(now); o.stop(now+0.2);
+    } catch(e){ console.warn('Audio error', e); }
+  }
+
+  function playSadSong(){
+    try{ ensureAudio();
+      const now = audioCtx.currentTime;
+      const notes = [ 440, 392, 349, 330 ]; // descending
+      let t = 0;
+      notes.forEach((freq,i)=>{
+        const o = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        o.type = 'triangle';
+        o.frequency.setValueAtTime(freq, now + t);
+        g.gain.setValueAtTime(0.0001, now + t);
+        g.gain.linearRampToValueAtTime(0.08, now + t + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + t + 0.5);
+        o.connect(g); g.connect(audioCtx.destination);
+        o.start(now + t); o.stop(now + t + 0.52);
+        t += 0.45;
+      });
+      // gentle pad
+      const o2 = audioCtx.createOscillator(); const g2 = audioCtx.createGain();
+      o2.type='sine'; o2.frequency.setValueAtTime(220, now);
+      g2.gain.setValueAtTime(0.0001, now); g2.gain.linearRampToValueAtTime(0.035, now+0.05); g2.gain.exponentialRampToValueAtTime(0.0001, now+1.4);
+      o2.connect(g2); g2.connect(audioCtx.destination);
+      o2.start(now); o2.stop(now+1.4);
+    } catch(e){ console.warn('Audio error', e); }
+  }
+
+  // initial setup
+  reset();
+
+  // expose for debugging
+  window._pandaGame = {start, reset, tick, playBoop, playSadSong};
+})();
+</script>
+</body>
+</html>
